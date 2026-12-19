@@ -53,14 +53,19 @@ impl Render for Controls {
 fn main() {
     gpui::application().run(|cx: &mut App| {
         gpui::init(cx);
-        let (window, _) = gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+        let opened = gpui::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
             let name = cx.new(|cx| InputState::new(window, cx));
             cx.new(|_| Controls {
                 enabled: false,
                 name,
             })
+        });
+        cx.spawn(async move |cx| {
+            let (window, _) = opened.await.expect("open controls window");
+            cx.update(|cx| {
+                gpui_goo::gpui_adapter::attach(window, cx).expect("attach automation server");
+            });
         })
-        .expect("open controls window");
-        gpui_goo::gpui_adapter::attach(window, cx).expect("attach automation server");
+        .detach();
     });
 }
