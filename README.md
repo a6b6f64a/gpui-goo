@@ -4,13 +4,13 @@ UI automation for GPUI applications: inspect controls, send input, and capture w
 
 ## Getting started
 
-Requires a GPUI Kit 0.9.1 application, Rust 2024 support, and GPUI's native build prerequisites.
+The adapter requires GPUI Kit 1.0, Rust 2024 support, and GPUI's native build prerequisites.
 
 ```sh
-cargo add gpui-goo --git https://github.com/Abrahamh08/gpui-goo --features gpui
+cargo add gpui-goo --git https://github.com/a6b6f64a/gpui-goo --features gpui
 ```
 
-Attach to an existing window after opening it:
+Wait for `gpui::open_window` to finish before you attach the adapter:
 
 ```rust
 gpui_goo::gpui_adapter::attach(window.into(), cx)?;
@@ -28,7 +28,7 @@ export NATIVE_UI_TOKEN="$(openssl rand -hex 32)"
 Without `NATIVE_UI_ADDR`, attachment does nothing. Start your application normally, then use the client API or CLI:
 
 ```sh
-cargo install --git https://github.com/Abrahamh08/gpui-goo --bin native-ui
+cargo install --git https://github.com/a6b6f64a/gpui-goo --bin native-ui
 native-ui 127.0.0.1:57123 snapshot
 native-ui 127.0.0.1:57123 click save
 native-ui 127.0.0.1:57123 scroll content 0 500
@@ -42,7 +42,7 @@ Selectors must identify one control. Scroll deltas are pixels, positive right/do
 From a checkout:
 
 ```sh
-git clone https://github.com/Abrahamh08/gpui-goo
+git clone https://github.com/a6b6f64a/gpui-goo
 cd gpui-goo
 cargo install cargo-nextest --locked
 cargo build --features gpui --example controls
