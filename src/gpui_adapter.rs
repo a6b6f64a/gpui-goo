@@ -409,3 +409,173 @@ fn capture_x11(window: &Window) -> Result<image::RgbaImage, CaptureError> {
     image::RgbaImage::from_raw(geometry.width.into(), geometry.height.into(), pixels)
         .ok_or(CaptureError::Unsupported("X11 image length mismatch"))
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::component::Disableable as _;
+    use gpui::component::button::Button;
+    use gpui::component::input::{Input, InputState};
+    use gpui::test::TestSupportExt as _;
+    use gpui::{
+        AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, StatefulInteractiveElement as _, Styled as _, TestAppContext, WindowHandle, div,
+        px,
+    };
+
+    use super::*;
+    use crate::protocol::Selector;
+
+    /// What each command in a test does shows in `clicks` and `name`.
+    struct Form {
+        clicks: Vec<&'static str>,
+        name: Entity<InputState>,
+    }
+
+    fn button(
+        id: &'static str,
+        label: &'static str,
+        cx: &Context<'_, Form>,
+    ) -> gpui::component::button::Button {
+        Button::new(id)
+            .label(label)
+            .on_click(cx.listener(move |form, _, _, cx| {
+                form.clicks.push(id);
+                cx.notify();
+            }))
+    }
+
+    impl Render for Form {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("page")
+                .test_support()
+                .size_full()
+                .overflow_y_scroll()
+                .child(button("save", "Save", cx))
+                .child(button("delete", "Delete", cx).disabled(true))
+                .child(button("first-copy", "Copy", cx))
+                .child(button("second-copy", "Copy", cx))
+                .child(Input::new(&self.name).id("name").aria_label("Name"))
+                .child(div().h(px(2000.)))
+                .child(button("below", "Below", cx))
+        }
+    }
+
+    fn open(cx: &mut TestAppContext) -> WindowHandle<Form> {
+        cx.update(gpui::init);
+        cx.add_window(|window, cx| Form {
+            clicks: Vec::new(),
+            name: cx.new(|cx| InputState::new(window, cx)),
+        })
+    }
+
+    fn run(command: Command, window: WindowHandle<Form>, cx: &mut TestAppContext) -> Response {
+        cx.update_window(window.into(), |_, window, cx| execute(command, window, cx))
+            .expect("test window open")
+    }
+
+    fn click(selector: Selector, window: WindowHandle<Form>, cx: &mut TestAppContext) -> Response {
+        run(Command::Click { selector }, window, cx)
+    }
+
+    fn by_label(label: &str) -> Selector {
+        Selector {
+            id: None,
+            role: None,
+            label: Some(label.into()),
+        }
+    }
+
+    fn node(id: &str, window: WindowHandle<Form>, cx: &mut TestAppContext) -> Node {
+        let Response::Nodes { nodes } = run(Command::Snapshot, window, cx) else {
+            panic!("a snapshot answers with nodes");
+        };
+        crate::protocol::unique(&nodes, &Selector::id(id))
+            .unwrap_or_else(|error| panic!("{id}: {error}"))
+            .clone()
+    }
+
+    fn clicks(window: WindowHandle<Form>, cx: &mut TestAppContext) -> Vec<&'static str> {
+        window
+            .update(cx, |form, _, _| form.clicks.clone())
+            .expect("test window open")
+    }
+
+    #[track_caller]
+    fn assert_refused(response: Response, expected: &str) {
+        match response {
+            Response::Error { code, .. } => assert_eq!(code, expected),
+            other => panic!("expected {expected}, got {other:?}"),
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_reaches_the_one_button_it_names(cx: &mut TestAppContext) {
+        let window = open(cx);
+        assert_eq!(click(Selector::id("save"), window, cx), Response::Done);
+        assert_eq!(click(by_label("Save"), window, cx), Response::Done);
+        assert_eq!(clicks(window, cx), ["save", "save"]);
+    }
+
+    #[gpui::test]
+    fn a_name_that_fits_none_or_several_clicks_nothing(cx: &mut TestAppContext) {
+        let window = open(cx);
+        assert_refused(click(by_label("Copy"), window, cx), "ambiguous");
+        assert_refused(click(Selector::id("missing"), window, cx), "not_found");
+        assert!(clicks(window, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_disabled_button_is_refused(cx: &mut TestAppContext) {
+        let window = open(cx);
+        assert_eq!(node("delete", window, cx).disabled, Some(true));
+        assert_refused(click(Selector::id("delete"), window, cx), "not_actionable");
+        assert!(clicks(window, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_button_out_of_view_can_be_clicked_after_scrolling_down(cx: &mut TestAppContext) {
+        let window = open(cx);
+        assert!(!node("below", window, cx).visible);
+        assert_refused(click(Selector::id("below"), window, cx), "not_actionable");
+        let scroll = |down: f32| Command::Scroll {
+            selector: Selector::id("page"),
+            delta: [0.0, down],
+        };
+        assert_eq!(run(scroll(5000.0), window, cx), Response::Done);
+        assert_eq!(click(Selector::id("below"), window, cx), Response::Done);
+        assert_eq!(clicks(window, cx), ["below"]);
+        assert_eq!(run(scroll(-5000.0), window, cx), Response::Done);
+        assert!(!node("below", window, cx).visible);
+    }
+
+    #[gpui::test]
+    fn text_and_keys_go_to_the_field_with_the_focus(cx: &mut TestAppContext) {
+        let window = open(cx);
+        let name = Selector {
+            id: None,
+            role: Some("TextInput".into()),
+            label: Some("Name".into()),
+        };
+        assert_eq!(click(name, window, cx), Response::Done);
+        for letter in "Ody - ß".chars() {
+            let text = letter.to_string();
+            assert_eq!(run(Command::Input { text }, window, cx), Response::Done);
+        }
+        let backspace = Command::Press {
+            key: "backspace".into(),
+        };
+        assert_eq!(run(backspace, window, cx), Response::Done);
+        let name = window
+            .update(cx, |form, _, cx| form.name.read(cx).value())
+            .expect("test window open");
+        assert_eq!(name, "Ody - ");
+    }
+
+    #[gpui::test]
+    fn a_key_that_does_not_exist_is_refused(cx: &mut TestAppContext) {
+        let window = open(cx);
+        let key = "a-b".to_owned();
+        assert_refused(run(Command::Press { key }, window, cx), "invalid_key");
+    }
+}
