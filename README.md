@@ -49,7 +49,7 @@ cargo build --features gpui --example controls
 cargo nextest run --features gpui
 ```
 
-The graphical test launches its own window, checks interactions, and saves a screenshot. Run on a native display or isolated Xvfb display:
+The adapter tests run commands against a window in memory, so they need no display. The graphical test launches its own window, checks interactions, and saves a screenshot. Run on a native display or isolated Xvfb display:
 
 ```sh
 mkdir -p artifacts
