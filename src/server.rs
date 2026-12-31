@@ -10,6 +10,8 @@ use thiserror::Error;
 const MAX_FRAME: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 32 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often a connection that waits for a request looks whether the server stopped.
+const POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -125,9 +127,8 @@ fn serve(
                 *active_guard = Some(active_stream);
                 drop(active_guard);
 
-                let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
                 let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                let _ = serve_connection(stream, &token, &handler);
+                let _ = serve_connection(stream, &token, &handler, &stop);
                 active
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
@@ -143,10 +144,14 @@ fn serve_connection(
     stream: TcpStream,
     token: &str,
     handler: &impl Fn(Command) -> Response,
+    stop: &AtomicBool,
 ) -> io::Result<()> {
     let mut reader = BufReader::new(stream);
     loop {
-        let frame = match read_frame(&mut reader)? {
+        reader.get_ref().set_nonblocking(true)?;
+        let frame = read_frame(&mut reader, stop);
+        reader.get_ref().set_nonblocking(false)?;
+        let frame = match frame? {
             Ok(frame) => frame,
             Err((code, message)) => {
                 write_response(reader.get_mut(), &Response::Error { code, message })?;
@@ -193,19 +198,33 @@ fn serve_connection(
     }
 }
 
-fn read_frame(reader: &mut BufReader<TcpStream>) -> io::Result<Result<Vec<u8>, (String, String)>> {
+/// Reads one request from a stream that doesn't block. A read that blocks would keep a stopped
+/// server waiting, because on Windows shutting the socket down doesn't end it.
+fn read_frame(
+    reader: &mut BufReader<TcpStream>,
+    stop: &AtomicBool,
+) -> io::Result<Result<Vec<u8>, (String, String)>> {
     let deadline = Instant::now() + IO_TIMEOUT;
     let mut frame = Vec::new();
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if stop.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        if Instant::now() >= deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "request frame timed out",
             ));
         }
-        reader.get_ref().set_read_timeout(Some(remaining))?;
-        let available = reader.fill_buf()?;
+        let available = match reader.fill_buf() {
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(POLL);
+                continue;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
         if available.is_empty() {
             return Ok(Err((
                 "malformed_request".into(),

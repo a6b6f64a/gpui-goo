@@ -33,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            libfontconfig1 libxcb1-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb
+            libfontconfig1-dev libxcb1-dev libxkbcommon-x11-dev mesa-vulkan-drivers xvfb
       - uses: actions/cache@v6
         with:
           path: |
