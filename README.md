@@ -4,7 +4,7 @@ UI automation for GPUI applications: inspect controls, send input, and capture w
 
 ## Getting started
 
-The adapter requires GPUI Kit 1.0, Rust 2024 support, and GPUI's native build prerequisites.
+The adapter requires GPUI Kit 1.2, Rust 2024 support, and GPUI's native build prerequisites.
 
 ```sh
 cargo add gpui-goo --git https://github.com/a6b6f64a/gpui-goo --features gpui
